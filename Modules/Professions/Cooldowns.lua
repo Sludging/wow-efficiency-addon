@@ -21,8 +21,8 @@ local db = WoWEfficiency:GetModule('DB')
 local Module = WoWEfficiency:NewModule('Professions.Cooldowns', "AceBucket-3.0")
 
 -- Upvalue global functions
----@type SpellCooldownInfo
 local CS_GetSpellCooldown = C_Spell.GetSpellCooldown
+local CS_GetSpellCharges = C_Spell.GetSpellCharges
 local C_TradeSkillUI_GetRecipeCooldown = C_TradeSkillUI.GetRecipeCooldown
 local C_TradeSkillUI_IsRecipeProfessionLearned = C_TradeSkillUI.IsRecipeProfessionLearned
 local C_TradeSkillUI_GetBaseProfessionInfo = C_TradeSkillUI.GetBaseProfessionInfo
@@ -53,47 +53,47 @@ local GetRecipeCooldowns = function(recipeID)
 
     -- Get the cooldown info for the recipe
     local currentCooldown, isDayCooldown, currentCharges, maxCharges = C_TradeSkillUI_GetRecipeCooldown(recipeID)
+    currentCooldown = currentCooldown or 0
 
     -- some new recipes in TWW are not marked as day cds even if they are... like inventing
     -- they only have a cd shown when on cd otherwise same info as regular recipes.. great
-    local isCooldownRecipe = isDayCooldown or (maxCharges and maxCharges > 0) or (currentCharges and currentCharges > 0)
+    local isCooldownRecipe = isDayCooldown or (maxCharges and maxCharges > 0) or (currentCharges and currentCharges > 0) or currentCooldown > 0
     if not isCooldownRecipe then
         return
     end
 
-    -- TODO: I think we aren't dealing with daily cooldowns properly here.
-    -- Need to investigate how to deal with them, look at CraftSim.
-
     Debug:DebugPrint("Updating cooldown for recipeID: " .. recipeID)
 
     local cooldownStruct = GetCooldownStruct(recipeID)
-    cooldownStruct.currentCharges = currentCharges
-    cooldownStruct.maxCharges = maxCharges
+    cooldownStruct.isCooldownRecipe = true
+    cooldownStruct.currentCharges = tonumber(currentCharges) or 0
+    cooldownStruct.maxCharges = maxCharges or 0
 
     -- daily cooldowns will be treated as cooldown recipes with 1 charge and a cooldown of 24h per charge
     if isDayCooldown or (cooldownStruct.maxCharges == 0 and currentCooldown > 0) then
         local spellCooldownInfo = CS_GetSpellCooldown(recipeID)
-        cooldownStruct.cooldownPerCharge = spellCooldownInfo.duration
+        cooldownStruct.cooldownPerCharge = (spellCooldownInfo and spellCooldownInfo.duration) or 0
         cooldownStruct.maxCharges = 1
         cooldownStruct.currentCharges = 1
-        -- TODO: Figure out why cooldownPerCharge is sometimes nil
-        if spellCooldownInfo.startTime > 0 and cooldownStruct.cooldownPerCharge then
+        if spellCooldownInfo and spellCooldownInfo.startTime > 0 and cooldownStruct.cooldownPerCharge > 0 then
             cooldownStruct.currentCharges = 0
-            local elapsedTimeSinceCooldownStart = (cooldownStruct.cooldownPerCharge - currentCooldown)
+            local elapsedTimeSinceCooldownStart = cooldownStruct.cooldownPerCharge - currentCooldown
             cooldownStruct.startTimeCurrentCharge = GetServerTime() - elapsedTimeSinceCooldownStart
             cooldownStruct.startTime = cooldownStruct.startTimeCurrentCharge
         end
     else
-        cooldownStruct.cooldownPerCharge = CS_GetSpellCooldown(recipeID).cooldownDuration
-        -- TODO: Figure out why cooldownPerCharge is sometimes nil
-        if cooldownStruct.currentCharges < cooldownStruct.maxCharges and cooldownStruct.cooldownPerCharge then
-            local elapsedTimeSinceCooldownStart = (cooldownStruct.cooldownPerCharge - currentCooldown)
+        local spellCharges = CS_GetSpellCharges(recipeID)
+        cooldownStruct.cooldownPerCharge = (spellCharges and spellCharges.cooldownDuration) or 0
+        if cooldownStruct.currentCharges < cooldownStruct.maxCharges and cooldownStruct.cooldownPerCharge > 0 then
+            local elapsedTimeSinceCooldownStart = cooldownStruct.cooldownPerCharge - currentCooldown
             cooldownStruct.startTimeCurrentCharge = GetServerTime() - elapsedTimeSinceCooldownStart
             cooldownStruct.startTime = math.max(
-            cooldownStruct.startTimeCurrentCharge - (currentCharges) * cooldownStruct.cooldownPerCharge, 0)
+                cooldownStruct.startTimeCurrentCharge - cooldownStruct.currentCharges * cooldownStruct.cooldownPerCharge,
+                0
+            )
         end
     end
-    
+
     return cooldownStruct
 end
 

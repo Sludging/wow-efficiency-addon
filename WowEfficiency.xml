@@ -37,6 +37,7 @@
     <Script file="Data\Quests\TWW\Professions\Skinning.lua"/>
     <Script file="Data\Quests\TWW\Professions\Tailoring.lua"/>
     <Script file="Data\Quests\TWW\Delves\TitanBelt.lua"/>
+    <Script file="Data\Quests\TWW\Events\WorldBosses.lua"/>
     <!-- Midnight -->
     <Script file="Data\Quests\Midnight\Professions\Alchemy.lua"/>
     <Script file="Data\Quests\Midnight\Professions\Blacksmithing.lua"/>
@@ -50,6 +51,7 @@
     <Script file="Data\Quests\Midnight\Professions\Skinning.lua"/>
     <Script file="Data\Quests\Midnight\Professions\Tailoring.lua"/>
     <Script file="Data\Quests\Midnight\Events\AqirInvasion.lua"/>
+    <Script file="Data\Quests\Midnight\Events\WorldBosses.lua"/>
 
     <!-- Character profile -->
     <Script file="Modules\Profile.lua"/>

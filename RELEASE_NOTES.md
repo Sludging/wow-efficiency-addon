@@ -1,1 +1,1 @@
-Fixed profession cooldown tracking so WoW Efficiency can show live charge counts and recharge timers for crafting cooldowns like Transmutes and cloth bolts.
+Added weekly World Boss quest tracking for Midnight and The War Within so WoW Efficiency can show your weekly World Boss completion status.

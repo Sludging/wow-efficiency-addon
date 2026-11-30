@@ -24,6 +24,7 @@ local dbDefaults = {
     char = { -- Define profile structure under 'char' for character-specific data
         completedQuests = {}, -- Stores { [questID] = true } for completed quests
         professions = {}, -- Stores { [professionID] = <professionData> } for professions.
+        professionEquipment = {}, -- Stores { [professionID] = <equipmentData> } for equipped profession tools and accessories.
         lastUpdated = {}, -- Stores { [category] = timestamp } for last updated time for each category
         lastUpdatedISO = {}, -- Stores { [category] = ISO 8601 timestamp } for last updated time for each category
         logs = {}, -- Stores { [timestamp] = msg } for logs.

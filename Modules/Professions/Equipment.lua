@@ -34,6 +34,7 @@ local C_Timer_After = C_Timer and C_Timer.After
 local C_Item_GetDetailedItemLevelInfo = C_Item and C_Item.GetDetailedItemLevelInfo
 local C_Item_GetItemInfo = C_Item and C_Item.GetItemInfo
 local C_Item_GetItemInfoInstant = C_Item and C_Item.GetItemInfoInstant
+local C_Item_GetItemStats = C_Item and C_Item.GetItemStats
 local C_Container_GetContainerNumSlots = C_Container and C_Container.GetContainerNumSlots
 local C_Container_GetContainerItemInfo = C_Container and C_Container.GetContainerItemInfo
 local C_TradeSkillUI_GetProfessionInfoBySkillLineID = C_TradeSkillUI and C_TradeSkillUI.GetProfessionInfoBySkillLineID
@@ -80,15 +81,69 @@ local STAT_KEYS = {
     'perception',
 }
 
-local STAT_PATTERNS = {
-    { key = 'multicraft', pattern = '%+(%d+)%s+multicraft' },
-    { key = 'resourcefulness', pattern = '%+(%d+)%s+resourcefulness' },
-    { key = 'ingenuity', pattern = '%+(%d+)%s+ingenuity' },
-    { key = 'craftingSpeed', pattern = '%+(%d+)%s+crafting%s+speed' },
-    { key = 'deftness', pattern = '%+(%d+)%s+deftness' },
-    { key = 'finesse', pattern = '%+(%d+)%s+finesse' },
-    { key = 'perception', pattern = '%+(%d+)%s+perception' },
+local function EscapeLuaPattern(text)
+    return text:gsub('([%^%$%(%)%%%.%[%]%*%+%-%?])', '%%%1')
+end
+
+-- Locale-independent keys returned by C_Item.GetItemStats mapped to WowEfficiency stat fields.
+local ITEM_STAT_KEY_MAP = {
+    ITEM_MOD_MULTICRAFT_SHORT = 'multicraft',
+    ITEM_MOD_RESOURCEFULNESS_SHORT = 'resourcefulness',
+    ITEM_MOD_INGENUITY_SHORT = 'ingenuity',
+    ITEM_MOD_CRAFTING_SPEED_SHORT = 'craftingSpeed',
+    ITEM_MOD_DEFTNESS_SHORT = 'deftness',
+    ITEM_MOD_FINESSE_SHORT = 'finesse',
+    ITEM_MOD_PERCEPTION_SHORT = 'perception',
 }
+
+local function BuildLocalizedStatPatterns()
+    local specs = {
+        { key = 'multicraft', globalName = 'ITEM_MOD_MULTICRAFT_SHORT', fallback = 'Multicraft' },
+        { key = 'resourcefulness', globalName = 'ITEM_MOD_RESOURCEFULNESS_SHORT', fallback = 'Resourcefulness' },
+        { key = 'ingenuity', globalName = 'ITEM_MOD_INGENUITY_SHORT', fallback = 'Ingenuity' },
+        { key = 'craftingSpeed', globalName = 'ITEM_MOD_CRAFTING_SPEED_SHORT', fallback = 'Crafting Speed' },
+        { key = 'deftness', globalName = 'ITEM_MOD_DEFTNESS_SHORT', fallback = 'Deftness' },
+        { key = 'finesse', globalName = 'ITEM_MOD_FINESSE_SHORT', fallback = 'Finesse' },
+        { key = 'perception', globalName = 'ITEM_MOD_PERCEPTION_SHORT', fallback = 'Perception' },
+    }
+    local patterns = {}
+    for _, spec in ipairs(specs) do
+        local localized = _G[spec.globalName]
+        local labels = {}
+        if type(localized) == 'string' and localized ~= '' then
+            labels[#labels + 1] = localized
+        end
+        if not localized or localized:lower() ~= spec.fallback:lower() then
+            labels[#labels + 1] = spec.fallback
+        end
+        for _, label in ipairs(labels) do
+            local escaped = EscapeLuaPattern(label:lower()):gsub('%s+', '%%s+')
+            patterns[#patterns + 1] = {
+                key = spec.key,
+                pattern = '%+(%d+)%s+' .. escaped,
+            }
+            patterns[#patterns + 1] = {
+                key = spec.key,
+                pattern = escaped .. '%s*%+(%d+)',
+            }
+        end
+    end
+    return patterns
+end
+
+local STAT_PATTERNS = BuildLocalizedStatPatterns()
+
+local LOCALIZED_ENCHANT_PREFIX = (function()
+    local template = _G.ENCHANTED_TOOLTIP_LINE
+    if type(template) == 'string' and template ~= '' then
+        local prefix = template:gsub('%%s.*$', '')
+        if prefix ~= '' then
+            return prefix
+        end
+    end
+    return 'Enchanted: '
+end)()
+local ENCHANT_PREFIX_PATTERN = '^' .. EscapeLuaPattern(LOCALIZED_ENCHANT_PREFIX:gsub('%s+$', '')) .. '%s*'
 
 local function CreateEmptyStats()
     return {
@@ -157,6 +212,40 @@ local function DetectExpansionFromTooltipLine(lower)
     return nil
 end
 
+local function ReadBaseItemStats(itemLink)
+    local stats = CreateEmptyStats()
+    if not itemLink or not C_Item_GetItemStats then
+        return stats, false
+    end
+    local raw = C_Item_GetItemStats(itemLink)
+    if type(raw) ~= 'table' then
+        return stats, false
+    end
+    local foundAny = false
+    for apiKey, targetKey in pairs(ITEM_STAT_KEY_MAP) do
+        local value = raw[apiKey]
+        if type(value) == 'number' and value > 0 then
+            stats[targetKey] = value
+            foundAny = true
+        end
+    end
+    return stats, foundAny
+end
+
+local function MergeStatsFallback(primary, fallback)
+    local merged = CreateEmptyStats()
+    for _, key in ipairs(STAT_KEYS) do
+        local value = primary[key]
+        if type(value) ~= 'number' or value <= 0 then
+            value = fallback[key]
+        end
+        if type(value) == 'number' and value > 0 then
+            merged[key] = value
+        end
+    end
+    return merged
+end
+
 local function ParseStatsFromLine(cleanedText, targetStats)
     local lower = cleanedText:lower()
 
@@ -170,12 +259,16 @@ local function ParseStatsFromLine(cleanedText, targetStats)
         end
     end
 
+    local matchedKeys = {}
     for _, entry in ipairs(STAT_PATTERNS) do
-        local matched = lower:match(entry.pattern)
-        if matched then
-            local amount = tonumber(matched)
-            if amount and amount > 0 then
-                targetStats[entry.key] = targetStats[entry.key] + amount
+        if not matchedKeys[entry.key] then
+            local matched = lower:match(entry.pattern)
+            if matched then
+                local amount = tonumber(matched)
+                if amount and amount > 0 then
+                    targetStats[entry.key] = targetStats[entry.key] + amount
+                    matchedKeys[entry.key] = true
+                end
             end
         end
     end
@@ -195,10 +288,11 @@ local function ParseTooltipLines(tooltipData)
         local cleaned = CleanTooltipText(line.leftText)
         if cleaned ~= '' then
             local isEnchantLine = (ENCHANT_LINE_TYPE ~= nil and line.type == ENCHANT_LINE_TYPE)
+                or cleaned:match(ENCHANT_PREFIX_PATTERN) ~= nil
                 or cleaned:match('^Enchanted:') ~= nil
 
             if isEnchantLine then
-                local stripped = cleaned:gsub('^Enchanted:%s*', '')
+                local stripped = cleaned:gsub(ENCHANT_PREFIX_PATTERN, ''):gsub('^Enchanted:%s*', '')
                 if stripped ~= '' then
                     enchantText = stripped
                 end
@@ -206,9 +300,7 @@ local function ParseTooltipLines(tooltipData)
             else
                 if not tooltipExpansion then
                     local lower = cleaned:lower()
-                    if lower:find('skill', 1, true) or lower:find('requires', 1, true) then
-                        tooltipExpansion = DetectExpansionFromTooltipLine(lower)
-                    end
+                    tooltipExpansion = DetectExpansionFromTooltipLine(lower)
                 end
                 ParseStatsFromLine(cleaned, itemStats)
             end
@@ -219,11 +311,12 @@ local function ParseTooltipLines(tooltipData)
 end
 
 local function ResolveExpansionKey(expacID, tooltipExpansion)
-    if tooltipExpansion then
-        return tooltipExpansion
-    end
+    -- Prefer Blizzard's locale-independent numeric expacID before tooltip text heuristics.
     if type(expacID) == 'number' and EXPAC_ID_TO_KEY[expacID] then
         return EXPAC_ID_TO_KEY[expacID]
+    end
+    if tooltipExpansion then
+        return tooltipExpansion
     end
     return nil
 end
@@ -231,10 +324,11 @@ end
 -- Discover the player's learned professions that have Retail equipment slots (Primary 1 & 2, Fishing, Cooking).
 local function GetEquipableProfessions()
     local prof1, prof2, _, fishing, cooking = _GetProfessions()
-    local indices = { prof1, prof2, fishing, cooking }
+    local indices = { [1] = prof1, [2] = prof2, [3] = fishing, [4] = cooking }
     local professions = {}
 
-    for _, professionIndex in ipairs(indices) do
+    for i = 1, 4 do
+        local professionIndex = indices[i]
         if professionIndex then
             local name, _, _, _, _, _, skillLineID = _GetProfessionInfo(professionIndex)
             if skillLineID and skillLineID > 0 then
@@ -301,8 +395,12 @@ function Module:BuildSlotSnapshot(slotID, slotIndex)
     end
 
     local itemLink = _GetInventoryItemLink('player', slotID)
-    local cachedItemName, _, _, _, _, _, _, _, _, infoIconFileID, _, _, _, _, expacID =
-        itemLink and C_Item_GetItemInfo and C_Item_GetItemInfo(itemLink) or nil
+    local cachedItemName, infoRarity, infoIconFileID, expacID
+    if itemLink and C_Item_GetItemInfo then
+        local _
+        cachedItemName, _, infoRarity, _, _, _, _, _, _, infoIconFileID, _, _, _, _, expacID =
+            C_Item_GetItemInfo(itemLink)
+    end
     local itemLevel = itemLink and C_Item_GetDetailedItemLevelInfo and C_Item_GetDetailedItemLevelInfo(itemLink) or nil
 
     if not itemLink or not cachedItemName or not itemLevel then
@@ -319,14 +417,16 @@ function Module:BuildSlotSnapshot(slotID, slotIndex)
     end
 
     local itemName = cachedItemName or ParseItemNameFromLink(itemLink) or ''
-    local rarity = _GetInventoryItemQuality('player', slotID)
+    local rarity = _GetInventoryItemQuality('player', slotID) or infoRarity
     local iconFileID = (_GetInventoryItemTexture and _GetInventoryItemTexture('player', slotID)) or infoIconFileID
     local craftedQuality = C_TradeSkillUI_GetItemCraftedQualityByItemInfo
         and C_TradeSkillUI_GetItemCraftedQualityByItemInfo(itemLink)
         or nil
     local enchantID = ParseEnchantIDFromLink(itemLink)
     local tooltipData = C_TooltipInfo_GetInventoryItem and C_TooltipInfo_GetInventoryItem('player', slotID) or nil
-    local itemStats, enchantStats, enchantText, tooltipExpansion = ParseTooltipLines(tooltipData)
+    local tooltipStats, enchantStats, enchantText, tooltipExpansion = ParseTooltipLines(tooltipData)
+    local apiBaseStats = ReadBaseItemStats(itemLink)
+    local itemStats = MergeStatsFallback(apiBaseStats, tooltipStats)
     local expansion = ResolveExpansionKey(expacID, tooltipExpansion)
 
     return {
@@ -371,8 +471,12 @@ function Module:ScanBagProfessionTools(learnedSkillLines)
                 if equipLoc == 'INVTYPE_PROFESSION_TOOL' and classID == ITEM_CLASS_PROFESSION then
                     local skillLineID = PROFESSION_SUBCLASS_TO_SKILLLINE[subClassID]
                     if skillLineID and learnedSkillLines[skillLineID] then
-                        local cachedItemName, _, infoRarity, _, _, _, _, _, _, infoIconFileID, _, _, _, _, expacID =
-                            C_Item_GetItemInfo and C_Item_GetItemInfo(itemLink) or nil
+                        local cachedItemName, infoRarity, infoIconFileID, expacID
+                        if C_Item_GetItemInfo then
+                            local _
+                            cachedItemName, _, infoRarity, _, _, _, _, _, _, infoIconFileID, _, _, _, _, expacID =
+                                C_Item_GetItemInfo(itemLink)
+                        end
                         local itemLevel = C_Item_GetDetailedItemLevelInfo and C_Item_GetDetailedItemLevelInfo(itemLink) or nil
 
                         if not cachedItemName or not itemLevel then
@@ -387,7 +491,9 @@ function Module:ScanBagProfessionTools(learnedSkillLines)
                             end
                         else
                             local tooltipData = C_TooltipInfo_GetBagItem and C_TooltipInfo_GetBagItem(bagID, bagSlot) or nil
-                            local itemStats, enchantStats, enchantText, tooltipExpansion = ParseTooltipLines(tooltipData)
+                            local tooltipStats, enchantStats, enchantText, tooltipExpansion = ParseTooltipLines(tooltipData)
+                            local apiBaseStats = ReadBaseItemStats(itemLink)
+                            local itemStats = MergeStatsFallback(apiBaseStats, tooltipStats)
                             local expansion = ResolveExpansionKey(expacID, tooltipExpansion)
                             local craftedQuality = C_TradeSkillUI_GetItemCraftedQualityByItemInfo
                                 and C_TradeSkillUI_GetItemCraftedQualityByItemInfo(itemLink)

@@ -1,4 +1,4 @@
-## Interface: 120105
+## Interface: 120107
 ## Interface-Camelot: 16001
 ## Title: Wow Efficiency
 ## Notes: A helper addon for the WoWEfficiency website.

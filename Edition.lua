@@ -38,6 +38,7 @@ elseif WOW_PROJECT_MAINLINE and WOW_PROJECT_ID == WOW_PROJECT_MAINLINE then
             ["Professions.Retail"] = true,
             ["Professions.Cooldowns"] = true,
             ["Professions.Concentration"] = true,
+            ["Professions.Equipment"] = true,
             Bank = true,
             Currencies = true,
         },

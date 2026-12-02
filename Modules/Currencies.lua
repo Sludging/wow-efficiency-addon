@@ -28,6 +28,7 @@ local C_CurrencyInfo_FetchCurrencyDataFromAccountCharacters = C_CurrencyInfo.Fet
 -- Format: [currencyID] = true
 Module.TrackedCurrencies = {
     [3316] = true, -- Voidlight Marl
+    [3377] = true, -- Unalloyed Abundance
 }
 
 function Module:OnEnable()

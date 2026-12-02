@@ -51,7 +51,8 @@ local GetSpecializationStruct = function(tabInfo, treeID, configID)
         treeID = treeID,
         configID = configID,
         knowledgeLevel = 0,
-        knowledgeMaxLevel = 0
+        knowledgeMaxLevel = 0,
+        nodes = {},
     }
 end
 
@@ -127,12 +128,18 @@ local ExtractExpansionData = function(variantConstants, existingData)
                         return expansionStruct
                     end
 
-                    -- If the node has been purchased, add the knowledge level
-                    if nodeInfo.ranksPurchased > 1 then
-                        knowledgeLevelSum = knowledgeLevelSum + (nodeInfo.currentRank - 1)
+                    -- Record unlocked and purchased node ranks for downstream specialization calculators.
+                    -- In C_Traits, ranksPurchased == 1 (currentRank == 1) unlocks rank-0 perks with 0 KP spent.
+                    if nodeInfo.ranksPurchased and nodeInfo.ranksPurchased > 0 then
+                        local spentRank = math.max(0, (nodeInfo.currentRank or 1) - 1)
                         if tabInfo and specializationStruct then
-                            specializationStruct.knowledgeLevel = specializationStruct.knowledgeLevel +
-                                (nodeInfo.currentRank - 1)
+                            specializationStruct.nodes[nodeID] = spentRank
+                        end
+                        if spentRank > 0 then
+                            knowledgeLevelSum = knowledgeLevelSum + spentRank
+                            if tabInfo and specializationStruct then
+                                specializationStruct.knowledgeLevel = specializationStruct.knowledgeLevel + spentRank
+                            end
                         end
                     end
 

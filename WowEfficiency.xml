@@ -62,6 +62,7 @@
     <Script file="Modules\Professions.lua"/>
     <Script file="Modules\Professions\Cooldowns.lua"/>
     <Script file="Modules\Professions\Concentration.lua"/>
+    <Script file="Modules\Professions\Equipment.lua"/>
     <!-- Bank -->
     <Script file="Modules\Bank.lua"/>
     <!-- Currencies -->

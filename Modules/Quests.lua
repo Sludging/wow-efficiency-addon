@@ -25,8 +25,10 @@ local CQL_IsWorldQuest = C_QuestLog and C_QuestLog.IsWorldQuest
 local CQL_IsOnQuest = C_QuestLog and C_QuestLog.IsOnQuest
 local CTQ_GetQuestTimeLeftSeconds = C_TaskQuest and C_TaskQuest.GetQuestTimeLeftSeconds
 
--- Wrapper quest ID for Unity Against the Void; prefer specific sub-quests when both are present.
+-- Unity Against the Void wrapper (93744) + 17 sub-quests share one QuestV2 UniqueBitFlag (67601),
+-- so completion flags are ambiguous across Unity sub-quests; Trailing Xal'atath (98172) has its own flag.
 local SILVERMOON_META_WRAPPER_ID = 93744
+local TRAILING_XALATATH_ID = 98172
 
 -- Define the module
 ---@class WoWEfficiency_Quests: AceModule, AceEvent-3.0, AceBucket-3.0
@@ -181,11 +183,19 @@ function Module:UpdateActiveWeeklyMeta()
         if type(questID) == "number" and questID > 0 then
             local isOnQuest = CQL_IsOnQuest and CQL_IsOnQuest(questID)
             local isCompleted = CQL_IsQuestFlaggedCompleted and CQL_IsQuestFlaggedCompleted(questID)
-            if isOnQuest or isCompleted then
+            if isOnQuest then
                 if questID == SILVERMOON_META_WRAPPER_ID then
                     wrapperDetected = true
                 elseif not specificID then
                     specificID = questID
+                end
+            elseif isCompleted then
+                if questID == TRAILING_XALATATH_ID then
+                    specificID = specificID or questID
+                else
+                    -- All Unity Against the Void IDs share UniqueBitFlag 67601, so completion alone
+                    -- proves Unity Against the Void without identifying a specific sub-quest.
+                    wrapperDetected = true
                 end
             end
         end

@@ -51,6 +51,7 @@
     <Script file="Data\Quests\Midnight\Professions\Skinning.lua"/>
     <Script file="Data\Quests\Midnight\Professions\Tailoring.lua"/>
     <Script file="Data\Quests\Midnight\Events\AqirInvasion.lua"/>
+    <Script file="Data\Quests\Midnight\Events\GoldCaches.lua"/>
     <Script file="Data\Quests\Midnight\Events\WorldBosses.lua"/>
 
     <!-- Character profile -->

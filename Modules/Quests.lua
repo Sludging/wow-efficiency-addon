@@ -20,11 +20,19 @@ local Table = addonNamespace.Utils and addonNamespace.Utils.Table
 local QuestConfig = addonNamespace.Edition.quests
 
 -- Upvalue global functions
-local CQL_IsQuestFlaggedCompleted = C_QuestLog.IsQuestFlaggedCompleted
+local CQL_IsQuestFlaggedCompleted = C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted
+local CQL_IsWorldQuest = C_QuestLog and C_QuestLog.IsWorldQuest
+local CQL_IsOnQuest = C_QuestLog and C_QuestLog.IsOnQuest
+local CTQ_GetQuestTimeLeftSeconds = C_TaskQuest and C_TaskQuest.GetQuestTimeLeftSeconds
+
+-- Wrapper quest ID for Unity Against the Void; prefer specific sub-quests when both are present.
+local SILVERMOON_META_WRAPPER_ID = 93744
 
 -- Define the module
 ---@class WoWEfficiency_Quests: AceModule, AceEvent-3.0, AceBucket-3.0
 ---@field UpdateAllTrackedQuests fun(self: WoWEfficiency_Quests)
+---@field UpdateActiveWorldQuests fun(self: WoWEfficiency_Quests)
+---@field UpdateActiveWeeklyMeta fun(self: WoWEfficiency_Quests)
 ---@field TrackedQuestIDs table @List of quest IDs to track
 local Module = WoWEfficiency:NewModule('Quests', "AceBucket-3.0")
 
@@ -101,7 +109,108 @@ function Module:UpdateAllTrackedQuests()
     
     db:UpdateCharDBKey("completedQuests", completedQuestsDB)
 
+    self:UpdateActiveWorldQuests()
+    self:UpdateActiveWeeklyMeta()
+
     Debug:DebugPrint("Quest tracking ended.")
+end
+
+-- Scans tracked rotating World Quests, records active expiration times, and prunes expired entries.
+function Module:UpdateActiveWorldQuests()
+    if not CQL_IsWorldQuest or not CTQ_GetQuestTimeLeftSeconds then
+        return
+    end
+    if not self.Constants or not self.Constants.RotatingWorldQuestIDs or #self.Constants.RotatingWorldQuestIDs == 0 then
+        return
+    end
+
+    local database = db:GetDB()
+    if not database or not database.global then
+        return
+    end
+
+    local globalDB = database.global
+    local now = GetServerTime()
+
+    if type(globalDB.activeWorldQuests) ~= "table" then
+        globalDB.activeWorldQuests = {}
+    end
+    local activeWorldQuests = globalDB.activeWorldQuests
+
+    -- Prune expired or invalid entries
+    for questID, expiresAt in pairs(activeWorldQuests) do
+        if type(expiresAt) ~= "number" or expiresAt <= now then
+            activeWorldQuests[questID] = nil
+        end
+    end
+
+    -- Scan tracked rotating World Quests
+    for _, questID in ipairs(self.Constants.RotatingWorldQuestIDs) do
+        if type(questID) == "number" and questID > 0 then
+            if CQL_IsWorldQuest(questID) then
+                local timeLeft = CTQ_GetQuestTimeLeftSeconds(questID)
+                if type(timeLeft) == "number" and timeLeft > 0 then
+                    activeWorldQuests[questID] = now + timeLeft
+                end
+            end
+        end
+    end
+
+    db:TrackGlobalLastUpdated("activeWorldQuests")
+end
+
+-- Passively detects the active Silvermoon weekly meta quest from quest log or completion flags.
+function Module:UpdateActiveWeeklyMeta()
+    if not CQL_IsOnQuest and not CQL_IsQuestFlaggedCompleted then
+        return
+    end
+    if not self.Constants or not self.Constants.SilvermoonMetaQuestIDs or #self.Constants.SilvermoonMetaQuestIDs == 0 then
+        return
+    end
+
+    local database = db:GetDB()
+    if not database or not database.global then
+        return
+    end
+
+    local globalDB = database.global
+    local specificID = nil
+    local wrapperDetected = false
+
+    for _, questID in ipairs(self.Constants.SilvermoonMetaQuestIDs) do
+        if type(questID) == "number" and questID > 0 then
+            local isOnQuest = CQL_IsOnQuest and CQL_IsOnQuest(questID)
+            local isCompleted = CQL_IsQuestFlaggedCompleted and CQL_IsQuestFlaggedCompleted(questID)
+            if isOnQuest or isCompleted then
+                if questID == SILVERMOON_META_WRAPPER_ID then
+                    wrapperDetected = true
+                elseif not specificID then
+                    specificID = questID
+                end
+            end
+        end
+    end
+
+    local detectedID = specificID or (wrapperDetected and SILVERMOON_META_WRAPPER_ID) or nil
+    if not detectedID then
+        return
+    end
+
+    local existing = globalDB.activeWeeklyMeta
+    local existingIsSpecific = type(existing) == "table"
+        and type(existing.questID) == "number"
+        and existing.questID ~= SILVERMOON_META_WRAPPER_ID
+
+    -- Never downgrade a previously detected specific sub-quest back to the generic wrapper.
+    if detectedID == SILVERMOON_META_WRAPPER_ID and existingIsSpecific then
+        return
+    end
+
+    globalDB.activeWeeklyMeta = {
+        questID = detectedID,
+        detectedAt = GetServerTime(),
+    }
+    db:TrackGlobalLastUpdated("activeWeeklyMeta")
 end
 
 -------------------------------------------------
@@ -128,14 +237,34 @@ local StructuredQuests = {
 
 -- Flatten the quest structure and create constants
 local flattenedQuests = {}
+local rotatingWorldQuests = {}
+local silvermoonMetaQuests = {}
 if Table and Table.FlattenQuestIDs then
     flattenedQuests = Table:FlattenQuestIDs(StructuredQuests)
+
+    local midnightEvents = StructuredQuests.Events and StructuredQuests.Events.Midnight
+    if midnightEvents then
+        local goldCaches = midnightEvents.GoldCaches
+        local worldBosses = midnightEvents.WorldBosses
+        rotatingWorldQuests = Table:FlattenQuestIDs({
+            goldCaches and goldCaches.SpecialAssignments,
+            goldCaches and goldCaches.CoiledIsleSpecialAssignments,
+            worldBosses and worldBosses.Weekly,
+        })
+        silvermoonMetaQuests = Table:FlattenQuestIDs(goldCaches and goldCaches.SilvermoonMeta)
+    end
 end
 
 Module.Constants = {
     -- Flatten the structured quest data into the required format
     TrackedQuestIDs = flattenedQuests,
-    
+
+    -- Rotating World Quest IDs scanned for per-region active rotation detection
+    RotatingWorldQuestIDs = rotatingWorldQuests,
+
+    -- Silvermoon weekly meta quest IDs scanned for passive active-week detection
+    SilvermoonMetaQuestIDs = silvermoonMetaQuests,
+
     -- Expose the structured data for easier access if needed
     StructuredQuests = StructuredQuests
 }

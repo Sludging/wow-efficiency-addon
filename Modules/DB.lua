@@ -16,6 +16,8 @@ local WoWEfficiency = LibStub('AceAddon-3.0'):GetAddon(addonName)
 ---@field UpdateCharDBKey fun(self: WoWEfficiency_DB, key: string, value: any): nil
 ---@field GetProfileDBKey fun(self: WoWEfficiency_DB, key: string): any
 ---@field UpdateProfileDBKey fun(self: WoWEfficiency_DB, key: string, value: any): nil
+---@field TrackLastUpdated fun(self: WoWEfficiency_DB, category: string): nil
+---@field TrackGlobalLastUpdated fun(self: WoWEfficiency_DB, category: string): nil
 ---@field WipeDB fun(self: WoWEfficiency_DB): nil
 local Module = WoWEfficiency:NewModule('DB')
 
@@ -42,6 +44,8 @@ local dbDefaults = {
         warbankGold = 0, -- Account bank (warbank) gold in copper, updated when bank is opened/closed.
         region = "", -- Account region (e.g. "us", "eu"), set on login.
         currencies = {}, -- Stores { [currencyID] = { [characterName] = { currencyID, amount, maxQuantity } } } for tracked currencies.
+        activeWorldQuests = {}, -- Stores { [questID] = expiresAt } for active rotating World Quests.
+        activeWeeklyMeta = nil, -- Stores { questID = number, detectedAt = number } for the active Silvermoon weekly meta quest.
         lastUpdated = {}, -- Stores { [category] = timestamp } for last updated time for each category
         lastUpdatedISO = {}, -- Stores { [category] = ISO 8601 timestamp } for last updated time for each category
     }
@@ -135,6 +139,12 @@ function Module:HandleWeeklyReset()
     end
 
     if currentTime >= self.db.global.weeklyResetTime then
+        -- Reset global weekly rotation data.
+        self.db.global.activeWorldQuests = {}
+        self.db.global.activeWeeklyMeta = nil
+        self:TrackGlobalLastUpdated("activeWorldQuests")
+        self:TrackGlobalLastUpdated("activeWeeklyMeta")
+
         -- Track the next reset for the global weekly reset time.
         self.db.global.weeklyResetTime = nextWeeklyReset
     end

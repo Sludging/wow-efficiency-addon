@@ -11,3 +11,12 @@ local WoWEfficiency_Addon = {} -- Dummy table often helps tools
 ---@field detectedAt number
 
 ---@alias WoWEfficiency_ActiveWorldQuests table<number, number>
+
+---@class WoWEfficiency_WeeklyGoldEarnedEntry
+---@field money number
+---@field itemID number
+---@field lootedAt number
+
+---@class WoWEfficiency_WeeklyGoldEarnedTask
+---@field entries WoWEfficiency_WeeklyGoldEarnedEntry[]
+---@field questMoney number

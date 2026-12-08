@@ -24,6 +24,8 @@ local CQL_IsQuestFlaggedCompleted = C_QuestLog and C_QuestLog.IsQuestFlaggedComp
 local CQL_IsWorldQuest = C_QuestLog and C_QuestLog.IsWorldQuest
 local CQL_IsOnQuest = C_QuestLog and C_QuestLog.IsOnQuest
 local CTQ_GetQuestTimeLeftSeconds = C_TaskQuest and C_TaskQuest.GetQuestTimeLeftSeconds
+local CC_GetContainerItemInfo = C_Container and C_Container.GetContainerItemInfo
+local LOOT_SOURCE_ITEM_CONTAINER = 3
 
 -- Unity Against the Void wrapper (93744) + 17 sub-quests share one QuestV2 UniqueBitFlag (67601),
 -- so completion flags are ambiguous across Unity sub-quests; Trailing Xal'atath (98172) has its own flag.
@@ -36,10 +38,11 @@ local TRAILING_XALATATH_ID = 98172
 ---@field UpdateActiveWorldQuests fun(self: WoWEfficiency_Quests)
 ---@field UpdateActiveWeeklyMeta fun(self: WoWEfficiency_Quests)
 ---@field TrackedQuestIDs table @List of quest IDs to track
-local Module = WoWEfficiency:NewModule('Quests', "AceBucket-3.0")
+local Module = WoWEfficiency:NewModule('Quests', "AceEvent-3.0", "AceBucket-3.0")
 
 function Module:OnInitialize()
     Debug:DebugPrint("Quest Module" .. " Initialized.")
+    self.pendingCacheOpen = nil
 end
 
 function Module:OnEnable()
@@ -62,6 +65,15 @@ function Module:OnEnable()
         "UpdateAllTrackedQuests"
     )
 
+    -- Immediate event handlers for recording actual gold looted from tracked weekly caches & quests
+    if addonNamespace.GoldCacheItems and addonNamespace.GoldCacheTasks then
+        self:RegisterEvent("ITEM_LOCKED", "OnItemLocked")
+        self:RegisterEvent("ITEM_UNLOCKED", "OnItemUnlocked")
+        self:RegisterEvent("SHOW_LOOT_TOAST", "OnShowLootToast")
+        self:RegisterEvent("LOOT_READY", "OnLootReady")
+        self:RegisterEvent("LOOT_CLOSED", "OnLootClosed")
+        self:RegisterEvent("QUEST_TURNED_IN", "OnQuestTurnedIn")
+    end
 end
 
 -- Checks all quests in the trackedQuestIDs list and updates the database
@@ -221,6 +233,175 @@ function Module:UpdateActiveWeeklyMeta()
         detectedAt = GetServerTime(),
     }
     db:TrackGlobalLastUpdated("activeWeeklyMeta")
+end
+
+-- Returns how many cache opens this character is allowed to record for `taskId` this week
+-- based on completed quests (capped at maxPerWeek), preventing hoarded prior-week bags from counting.
+function Module:GetWeeklyCacheAllowance(taskId)
+    local taskConfig = addonNamespace.GoldCacheTasks and addonNamespace.GoldCacheTasks[taskId]
+    if not taskConfig or not taskConfig.questIDs then
+        return 0
+    end
+
+    local completedQuestsDB = db:IsCharDBReady() and db:GetCharDBKey("completedQuests") or nil
+    local completedCount = 0
+    for _, questID in ipairs(taskConfig.questIDs) do
+        local isDone = (completedQuestsDB and completedQuestsDB[questID])
+            or (CQL_IsQuestFlaggedCompleted and CQL_IsQuestFlaggedCompleted(questID))
+        if isDone then
+            completedCount = completedCount + 1
+            if completedCount >= taskConfig.maxPerWeek then
+                return taskConfig.maxPerWeek
+            end
+        end
+    end
+    return completedCount
+end
+
+function Module:RecordCacheGold(taskId, itemID, copper)
+    if type(copper) ~= "number" or copper <= 0 or not db:IsCharDBReady() then
+        return
+    end
+
+    local allowance = self:GetWeeklyCacheAllowance(taskId)
+    if allowance <= 0 then
+        return
+    end
+
+    local weeklyGoldDB = db:GetCharDBKey("weeklyGoldEarned")
+    if type(weeklyGoldDB) ~= "table" then
+        weeklyGoldDB = {}
+    end
+
+    local taskRecord = weeklyGoldDB[taskId]
+    if type(taskRecord) ~= "table" then
+        taskRecord = { entries = {}, questMoney = 0 }
+        weeklyGoldDB[taskId] = taskRecord
+    end
+    if type(taskRecord.entries) ~= "table" then
+        taskRecord.entries = {}
+    end
+
+    if #taskRecord.entries >= allowance then
+        return
+    end
+
+    table.insert(taskRecord.entries, {
+        money = copper,
+        itemID = itemID,
+        lootedAt = GetServerTime(),
+    })
+    db:UpdateCharDBKey("weeklyGoldEarned", weeklyGoldDB)
+    Debug:DebugPrint("Recorded " .. tostring(copper) .. "c from cache " .. tostring(itemID) .. " (" .. taskId .. ")")
+end
+
+function Module:FlushPendingCacheOpen()
+    local pending = self.pendingCacheOpen
+    if not pending then
+        return
+    end
+    self.pendingCacheOpen = nil
+    if pending.money and pending.money > 0 then
+        self:RecordCacheGold(pending.taskId, pending.itemID, pending.money)
+    end
+end
+
+function Module:OnItemLocked(_, bag, slot)
+    if not CC_GetContainerItemInfo or bag == nil or slot == nil then
+        return
+    end
+    local info = CC_GetContainerItemInfo(bag, slot)
+    if not info or not info.hasLoot or not info.itemID then
+        return
+    end
+    local taskId = addonNamespace.GoldCacheItems and addonNamespace.GoldCacheItems[info.itemID]
+    if not taskId then
+        return
+    end
+
+    self.pendingCacheOpen = {
+        bag = bag,
+        slot = slot,
+        itemID = info.itemID,
+        taskId = taskId,
+        money = 0,
+        capturedFromLootWindow = false,
+    }
+end
+
+function Module:OnItemUnlocked()
+    if self.pendingCacheOpen and self.pendingCacheOpen.money and self.pendingCacheOpen.money > 0 then
+        self:FlushPendingCacheOpen()
+    end
+end
+
+function Module:OnShowLootToast(_, typeIdentifier, _, quantity, _, _, _, lootSource)
+    local pending = self.pendingCacheOpen
+    if not pending or pending.capturedFromLootWindow then
+        return
+    end
+    if lootSource == LOOT_SOURCE_ITEM_CONTAINER and typeIdentifier == "money" and type(quantity) == "number" and quantity > 0 then
+        pending.money = pending.money + quantity
+    end
+end
+
+function Module:OnLootReady()
+    local pending = self.pendingCacheOpen
+    if not pending or pending.capturedFromLootWindow then
+        return
+    end
+    local moneySlotType = Enum and Enum.LootSlotType and Enum.LootSlotType.Money
+    if not moneySlotType or not GetNumLootItems or not GetLootSlotType or not GetLootSourceInfo then
+        return
+    end
+    local totalCopper = 0
+    for slot = 1, GetNumLootItems() do
+        if GetLootSlotType(slot) == moneySlotType then
+            local sources = { GetLootSourceInfo(slot) }
+            for i = 2, #sources, 2 do
+                if type(sources[i]) == "number" and sources[i] > 0 then
+                    totalCopper = totalCopper + sources[i]
+                end
+            end
+        end
+    end
+    if totalCopper > 0 then
+        pending.money = totalCopper
+        pending.capturedFromLootWindow = true
+    end
+end
+
+function Module:OnLootClosed()
+    self:FlushPendingCacheOpen()
+end
+
+function Module:OnQuestTurnedIn(_, questID, _, moneyReward)
+    if type(questID) ~= "number" or type(moneyReward) ~= "number" or moneyReward <= 0 then
+        return
+    end
+    if not db:IsCharDBReady() or not addonNamespace.GoldCacheTasks then
+        return
+    end
+    for taskId, taskConfig in pairs(addonNamespace.GoldCacheTasks) do
+        if taskConfig.questIDs then
+            for _, qid in ipairs(taskConfig.questIDs) do
+                if qid == questID then
+                    local weeklyGoldDB = db:GetCharDBKey("weeklyGoldEarned")
+                    if type(weeklyGoldDB) ~= "table" then
+                        weeklyGoldDB = {}
+                    end
+                    local taskRecord = weeklyGoldDB[taskId]
+                    if type(taskRecord) ~= "table" then
+                        taskRecord = { entries = {}, questMoney = 0 }
+                        weeklyGoldDB[taskId] = taskRecord
+                    end
+                    taskRecord.questMoney = (taskRecord.questMoney or 0) + moneyReward
+                    db:UpdateCharDBKey("weeklyGoldEarned", weeklyGoldDB)
+                    return
+                end
+            end
+        end
+    end
 end
 
 -------------------------------------------------

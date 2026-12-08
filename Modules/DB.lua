@@ -25,6 +25,7 @@ local Module = WoWEfficiency:NewModule('DB')
 local dbDefaults = {
     char = { -- Define profile structure under 'char' for character-specific data
         completedQuests = {}, -- Stores { [questID] = true } for completed quests
+        weeklyGoldEarned = {}, -- Stores { [taskId] = { entries = { { money, itemID, lootedAt } }, questMoney = copper } }
         professions = {}, -- Stores { [professionID] = <professionData> } for professions.
         professionEquipment = {}, -- Stores { [professionID] = <equipmentData> } for equipped profession tools and accessories.
         lastUpdated = {}, -- Stores { [category] = timestamp } for last updated time for each category
@@ -125,6 +126,7 @@ function Module:HandleWeeklyReset()
     if currentTime >= self.db.char.nextWeeklyReset then
         -- It's time to process the weekly reset for this character.
         self:UpdateCharDBKey("completedQuests", {})
+        self:UpdateCharDBKey("weeklyGoldEarned", {})
         -- Add other character-specific weekly resets here if needed in the future.
 
         -- Track the next reset for this character.

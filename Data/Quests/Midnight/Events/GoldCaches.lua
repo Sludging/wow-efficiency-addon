@@ -58,3 +58,36 @@ WowEfficiency.EventQuests.Midnight.GoldCaches = {
         98172,
     },
 }
+
+-- Midnight Gold Cache container itemID -> website taskId mapping (DB2 ItemSparse 12.1.7)
+WowEfficiency.GoldCacheItems = {
+    -- Abundance: Overflowing Abundant Satchel
+    [263466] = "gold-cache-abundance",
+    [268488] = "gold-cache-abundance",
+    [269702] = "gold-cache-abundance",
+    [279523] = "gold-cache-abundance",
+    -- Saltheril's Soirée: Surplus Bag of Party Favors
+    [263465] = "gold-cache-soiree",
+    [268489] = "gold-cache-soiree",
+    [269701] = "gold-cache-soiree",
+    [279522] = "gold-cache-soiree",
+    -- Midnight Special Assignments: Fabled Veteran's Cache
+    [260193] = "gold-cache-special-assignments",
+    [279520] = "gold-cache-special-assignments",
+    -- Silvermoon Weekly Meta: Apex Cache
+    [254677] = "gold-cache-silvermoon-meta",
+    [268490] = "gold-cache-silvermoon-meta",
+    [279527] = "gold-cache-silvermoon-meta",
+    -- Coiled Isle Special Assignment: Fabled Coiled Isle Veteran's Cache
+    [282183] = "gold-cache-coiled-isle-sa",
+}
+
+-- Per-task weekly allowance config for recording actual cache/quest gold earned this week
+local gc = WowEfficiency.EventQuests.Midnight.GoldCaches
+WowEfficiency.GoldCacheTasks = {
+    ["gold-cache-abundance"] = { maxPerWeek = 1, questIDs = gc.Abundance },
+    ["gold-cache-soiree"] = { maxPerWeek = 1, questIDs = gc.SaltherilsSoiree },
+    ["gold-cache-special-assignments"] = { maxPerWeek = 2, questIDs = gc.SpecialAssignments },
+    ["gold-cache-silvermoon-meta"] = { maxPerWeek = 1, questIDs = gc.SilvermoonMeta },
+    ["gold-cache-coiled-isle-sa"] = { maxPerWeek = 1, questIDs = gc.CoiledIsleSpecialAssignments },
+}

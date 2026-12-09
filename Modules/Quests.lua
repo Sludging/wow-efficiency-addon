@@ -170,6 +170,22 @@ function Module:UpdateActiveWorldQuests()
         end
     end
 
+    -- Also scan locked Special Assignment padlock WQs and map them to their main quest IDs
+    local unlockMap = addonNamespace.SpecialAssignmentUnlockQuests
+    if type(unlockMap) == "table" then
+        for unlockQuestID, mainQuestID in pairs(unlockMap) do
+            if type(unlockQuestID) == "number" and type(mainQuestID) == "number" then
+                local timeLeft = CTQ_GetQuestTimeLeftSeconds(unlockQuestID)
+                if type(timeLeft) == "number" and timeLeft > 0 then
+                    local expiresAt = now + timeLeft
+                    if not activeWorldQuests[mainQuestID] or expiresAt > activeWorldQuests[mainQuestID] then
+                        activeWorldQuests[mainQuestID] = expiresAt
+                    end
+                end
+            end
+        end
+    end
+
     db:TrackGlobalLastUpdated("activeWorldQuests")
 end
 

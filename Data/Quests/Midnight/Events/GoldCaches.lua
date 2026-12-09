@@ -91,3 +91,21 @@ WowEfficiency.GoldCacheTasks = {
     ["gold-cache-silvermoon-meta"] = { maxPerWeek = 1, questIDs = gc.SilvermoonMeta },
     ["gold-cache-coiled-isle-sa"] = { maxPerWeek = 1, questIDs = gc.CoiledIsleSpecialAssignments },
 }
+
+-- Locked Special Assignment padlock WQ ID -> main Special Assignment quest ID
+-- Allows activeWorldQuests detection before a character completes the 3-WQ zone unlock.
+WowEfficiency.SpecialAssignmentUnlockQuests = {
+    -- Midnight 12.0 base-zone Special Assignments
+    [94865] = 91390, -- What Remains of a Temple Broken
+    [94866] = 91796, -- Ours Once More!
+    [94390] = 92063, -- A Hunter's Regret
+    [95435] = 92139, -- Shade and Claw
+    [92848] = 92145, -- The Grand Magister's Drink
+    [94391] = 93013, -- Push Back the Light
+    [94795] = 93244, -- Agents of the Shield
+    [94743] = 93438, -- Precision Excision
+    -- Midnight 12.1 Coiled Isle Special Assignments
+    [96307] = 95918, -- Wraith Wrath
+    [96492] = 95921, -- Demand and Supply
+    [96029] = 95922, -- Face the Swarm
+}

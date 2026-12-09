@@ -189,7 +189,10 @@ function Module:UpdateActiveWorldQuests()
     db:TrackGlobalLastUpdated("activeWorldQuests")
 end
 
--- Passively detects the active Silvermoon weekly meta quest from quest log or completion flags.
+-- Passively detects which Silvermoon weekly meta is up this week:
+-- 93744 (Unity Against the Void) vs 98172 (Trailing Xal'atath).
+-- Never records an individual character's Unity sub-choice (e.g. World Quests),
+-- and prefers IsOnQuest over IsQuestFlaggedCompleted because bi-weekly flags can stay true from last week.
 function Module:UpdateActiveWeeklyMeta()
     if not CQL_IsOnQuest and not CQL_IsQuestFlaggedCompleted then
         return
@@ -204,48 +207,38 @@ function Module:UpdateActiveWeeklyMeta()
     end
 
     local globalDB = database.global
-    local specificID = nil
-    local wrapperDetected = false
+    local onQuestMetaID = nil
+    local completedMetaID = nil
 
     for _, questID in ipairs(self.Constants.SilvermoonMetaQuestIDs) do
         if type(questID) == "number" and questID > 0 then
-            local isOnQuest = CQL_IsOnQuest and CQL_IsOnQuest(questID)
-            local isCompleted = CQL_IsQuestFlaggedCompleted and CQL_IsQuestFlaggedCompleted(questID)
-            if isOnQuest then
-                if questID == SILVERMOON_META_WRAPPER_ID then
-                    wrapperDetected = true
-                elseif not specificID then
-                    specificID = questID
-                end
-            elseif isCompleted then
-                if questID == TRAILING_XALATATH_ID then
-                    specificID = specificID or questID
-                else
-                    -- All Unity Against the Void IDs share UniqueBitFlag 67601, so completion alone
-                    -- proves Unity Against the Void without identifying a specific sub-quest.
-                    wrapperDetected = true
-                end
+            local canonicalID = (questID == TRAILING_XALATATH_ID) and TRAILING_XALATATH_ID or SILVERMOON_META_WRAPPER_ID
+            if CQL_IsOnQuest and CQL_IsOnQuest(questID) then
+                onQuestMetaID = canonicalID
+                break
+            elseif CQL_IsQuestFlaggedCompleted and CQL_IsQuestFlaggedCompleted(questID) then
+                completedMetaID = completedMetaID or canonicalID
             end
         end
     end
 
-    local detectedID = specificID or (wrapperDetected and SILVERMOON_META_WRAPPER_ID) or nil
+    local detectedID = onQuestMetaID or completedMetaID
     if not detectedID then
         return
     end
 
+    local detectedSource = onQuestMetaID and "questLog" or "completed"
     local existing = globalDB.activeWeeklyMeta
-    local existingIsSpecific = type(existing) == "table"
-        and type(existing.questID) == "number"
-        and existing.questID ~= SILVERMOON_META_WRAPPER_ID
+    local existingIsQuestLog = type(existing) == "table" and existing.source == "questLog"
 
-    -- Never downgrade a previously detected specific sub-quest back to the generic wrapper.
-    if detectedID == SILVERMOON_META_WRAPPER_ID and existingIsSpecific then
+    -- Never let a potentially stale bi-weekly completion flag overwrite an active quest-log detection.
+    if detectedSource == "completed" and existingIsQuestLog then
         return
     end
 
     globalDB.activeWeeklyMeta = {
         questID = detectedID,
+        source = detectedSource,
         detectedAt = GetServerTime(),
     }
     db:TrackGlobalLastUpdated("activeWeeklyMeta")

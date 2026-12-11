@@ -20,16 +20,29 @@ local Table = addonNamespace.Utils and addonNamespace.Utils.Table
 local QuestConfig = addonNamespace.Edition.quests
 
 -- Upvalue global functions
-local CQL_IsQuestFlaggedCompleted = C_QuestLog.IsQuestFlaggedCompleted
+local CQL_IsQuestFlaggedCompleted = C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted
+local CQL_IsWorldQuest = C_QuestLog and C_QuestLog.IsWorldQuest
+local CQL_IsOnQuest = C_QuestLog and C_QuestLog.IsOnQuest
+local CTQ_GetQuestTimeLeftSeconds = C_TaskQuest and C_TaskQuest.GetQuestTimeLeftSeconds
+local CC_GetContainerItemInfo = C_Container and C_Container.GetContainerItemInfo
+local LOOT_SOURCE_ITEM_CONTAINER = 3
+
+-- Unity Against the Void wrapper (93744) + 17 sub-quests share one QuestV2 UniqueBitFlag (67601),
+-- so completion flags are ambiguous across Unity sub-quests; Trailing Xal'atath (98172) has its own flag.
+local SILVERMOON_META_WRAPPER_ID = 93744
+local TRAILING_XALATATH_ID = 98172
 
 -- Define the module
 ---@class WoWEfficiency_Quests: AceModule, AceEvent-3.0, AceBucket-3.0
 ---@field UpdateAllTrackedQuests fun(self: WoWEfficiency_Quests)
+---@field UpdateActiveWorldQuests fun(self: WoWEfficiency_Quests)
+---@field UpdateActiveWeeklyMeta fun(self: WoWEfficiency_Quests)
 ---@field TrackedQuestIDs table @List of quest IDs to track
-local Module = WoWEfficiency:NewModule('Quests', "AceBucket-3.0")
+local Module = WoWEfficiency:NewModule('Quests', "AceEvent-3.0", "AceBucket-3.0")
 
 function Module:OnInitialize()
     Debug:DebugPrint("Quest Module" .. " Initialized.")
+    self.pendingCacheOpen = nil
 end
 
 function Module:OnEnable()
@@ -52,6 +65,15 @@ function Module:OnEnable()
         "UpdateAllTrackedQuests"
     )
 
+    -- Immediate event handlers for recording actual gold looted from tracked weekly caches & quests
+    if addonNamespace.GoldCacheItems and addonNamespace.GoldCacheTasks then
+        self:RegisterEvent("ITEM_LOCKED", "OnItemLocked")
+        self:RegisterEvent("ITEM_UNLOCKED", "OnItemUnlocked")
+        self:RegisterEvent("SHOW_LOOT_TOAST", "OnShowLootToast")
+        self:RegisterEvent("LOOT_READY", "OnLootReady")
+        self:RegisterEvent("LOOT_CLOSED", "OnLootClosed")
+        self:RegisterEvent("QUEST_TURNED_IN", "OnQuestTurnedIn")
+    end
 end
 
 -- Checks all quests in the trackedQuestIDs list and updates the database
@@ -101,7 +123,294 @@ function Module:UpdateAllTrackedQuests()
     
     db:UpdateCharDBKey("completedQuests", completedQuestsDB)
 
+    self:UpdateActiveWorldQuests()
+    self:UpdateActiveWeeklyMeta()
+
     Debug:DebugPrint("Quest tracking ended.")
+end
+
+-- Scans tracked rotating World Quests, records active expiration times, and prunes expired entries.
+function Module:UpdateActiveWorldQuests()
+    if not CQL_IsWorldQuest or not CTQ_GetQuestTimeLeftSeconds then
+        return
+    end
+    if not self.Constants or not self.Constants.RotatingWorldQuestIDs or #self.Constants.RotatingWorldQuestIDs == 0 then
+        return
+    end
+
+    local database = db:GetDB()
+    if not database or not database.global then
+        return
+    end
+
+    local globalDB = database.global
+    local now = GetServerTime()
+
+    if type(globalDB.activeWorldQuests) ~= "table" then
+        globalDB.activeWorldQuests = {}
+    end
+    local activeWorldQuests = globalDB.activeWorldQuests
+
+    -- Prune expired or invalid entries
+    for questID, expiresAt in pairs(activeWorldQuests) do
+        if type(expiresAt) ~= "number" or expiresAt <= now then
+            activeWorldQuests[questID] = nil
+        end
+    end
+
+    -- Scan tracked rotating World Quests
+    for _, questID in ipairs(self.Constants.RotatingWorldQuestIDs) do
+        if type(questID) == "number" and questID > 0 then
+            if CQL_IsWorldQuest(questID) then
+                local timeLeft = CTQ_GetQuestTimeLeftSeconds(questID)
+                if type(timeLeft) == "number" and timeLeft > 0 then
+                    activeWorldQuests[questID] = now + timeLeft
+                end
+            end
+        end
+    end
+
+    -- Also scan locked Special Assignment padlock WQs and map them to their main quest IDs
+    local unlockMap = addonNamespace.SpecialAssignmentUnlockQuests
+    if type(unlockMap) == "table" then
+        for unlockQuestID, mainQuestID in pairs(unlockMap) do
+            if type(unlockQuestID) == "number" and type(mainQuestID) == "number" then
+                local timeLeft = CTQ_GetQuestTimeLeftSeconds(unlockQuestID)
+                if type(timeLeft) == "number" and timeLeft > 0 then
+                    local expiresAt = now + timeLeft
+                    if not activeWorldQuests[mainQuestID] or expiresAt > activeWorldQuests[mainQuestID] then
+                        activeWorldQuests[mainQuestID] = expiresAt
+                    end
+                end
+            end
+        end
+    end
+
+    db:TrackGlobalLastUpdated("activeWorldQuests")
+end
+
+-- Passively detects which Silvermoon weekly meta is up this week:
+-- 93744 (Unity Against the Void) vs 98172 (Trailing Xal'atath).
+-- Never records an individual character's Unity sub-choice (e.g. World Quests),
+-- and prefers IsOnQuest over IsQuestFlaggedCompleted because bi-weekly flags can stay true from last week.
+function Module:UpdateActiveWeeklyMeta()
+    if not CQL_IsOnQuest and not CQL_IsQuestFlaggedCompleted then
+        return
+    end
+    if not self.Constants or not self.Constants.SilvermoonMetaQuestIDs or #self.Constants.SilvermoonMetaQuestIDs == 0 then
+        return
+    end
+
+    local database = db:GetDB()
+    if not database or not database.global then
+        return
+    end
+
+    local globalDB = database.global
+    local onQuestMetaID = nil
+    local completedMetaID = nil
+
+    for _, questID in ipairs(self.Constants.SilvermoonMetaQuestIDs) do
+        if type(questID) == "number" and questID > 0 then
+            local canonicalID = (questID == TRAILING_XALATATH_ID) and TRAILING_XALATATH_ID or SILVERMOON_META_WRAPPER_ID
+            if CQL_IsOnQuest and CQL_IsOnQuest(questID) then
+                onQuestMetaID = canonicalID
+                break
+            elseif CQL_IsQuestFlaggedCompleted and CQL_IsQuestFlaggedCompleted(questID) then
+                completedMetaID = completedMetaID or canonicalID
+            end
+        end
+    end
+
+    local detectedID = onQuestMetaID or completedMetaID
+    if not detectedID then
+        return
+    end
+
+    local detectedSource = onQuestMetaID and "questLog" or "completed"
+    local existing = globalDB.activeWeeklyMeta
+    local existingIsQuestLog = type(existing) == "table" and existing.source == "questLog"
+
+    -- Never let a potentially stale bi-weekly completion flag overwrite an active quest-log detection.
+    if detectedSource == "completed" and existingIsQuestLog then
+        return
+    end
+
+    globalDB.activeWeeklyMeta = {
+        questID = detectedID,
+        source = detectedSource,
+        detectedAt = GetServerTime(),
+    }
+    db:TrackGlobalLastUpdated("activeWeeklyMeta")
+end
+
+-- Returns how many cache opens this character is allowed to record for `taskId` this week
+-- based on completed quests (capped at maxPerWeek), preventing hoarded prior-week bags from counting.
+function Module:GetWeeklyCacheAllowance(taskId)
+    local taskConfig = addonNamespace.GoldCacheTasks and addonNamespace.GoldCacheTasks[taskId]
+    if not taskConfig or not taskConfig.questIDs then
+        return 0
+    end
+
+    local completedQuestsDB = db:IsCharDBReady() and db:GetCharDBKey("completedQuests") or nil
+    local completedCount = 0
+    for _, questID in ipairs(taskConfig.questIDs) do
+        local isDone = (completedQuestsDB and completedQuestsDB[questID])
+            or (CQL_IsQuestFlaggedCompleted and CQL_IsQuestFlaggedCompleted(questID))
+        if isDone then
+            completedCount = completedCount + 1
+            if completedCount >= taskConfig.maxPerWeek then
+                return taskConfig.maxPerWeek
+            end
+        end
+    end
+    return completedCount
+end
+
+function Module:RecordCacheGold(taskId, itemID, copper)
+    if type(copper) ~= "number" or copper <= 0 or not db:IsCharDBReady() then
+        return
+    end
+
+    local allowance = self:GetWeeklyCacheAllowance(taskId)
+    if allowance <= 0 then
+        return
+    end
+
+    local weeklyGoldDB = db:GetCharDBKey("weeklyGoldEarned")
+    if type(weeklyGoldDB) ~= "table" then
+        weeklyGoldDB = {}
+    end
+
+    local taskRecord = weeklyGoldDB[taskId]
+    if type(taskRecord) ~= "table" then
+        taskRecord = { entries = {}, questMoney = 0 }
+        weeklyGoldDB[taskId] = taskRecord
+    end
+    if type(taskRecord.entries) ~= "table" then
+        taskRecord.entries = {}
+    end
+
+    if #taskRecord.entries >= allowance then
+        return
+    end
+
+    table.insert(taskRecord.entries, {
+        money = copper,
+        itemID = itemID,
+        lootedAt = GetServerTime(),
+    })
+    db:UpdateCharDBKey("weeklyGoldEarned", weeklyGoldDB)
+    Debug:DebugPrint("Recorded " .. tostring(copper) .. "c from cache " .. tostring(itemID) .. " (" .. taskId .. ")")
+end
+
+function Module:FlushPendingCacheOpen()
+    local pending = self.pendingCacheOpen
+    if not pending then
+        return
+    end
+    self.pendingCacheOpen = nil
+    if pending.money and pending.money > 0 then
+        self:RecordCacheGold(pending.taskId, pending.itemID, pending.money)
+    end
+end
+
+function Module:OnItemLocked(_, bag, slot)
+    if not CC_GetContainerItemInfo or bag == nil or slot == nil then
+        return
+    end
+    local info = CC_GetContainerItemInfo(bag, slot)
+    if not info or not info.hasLoot or not info.itemID then
+        return
+    end
+    local taskId = addonNamespace.GoldCacheItems and addonNamespace.GoldCacheItems[info.itemID]
+    if not taskId then
+        return
+    end
+
+    self.pendingCacheOpen = {
+        bag = bag,
+        slot = slot,
+        itemID = info.itemID,
+        taskId = taskId,
+        money = 0,
+        capturedFromLootWindow = false,
+    }
+end
+
+function Module:OnItemUnlocked()
+    if self.pendingCacheOpen and self.pendingCacheOpen.money and self.pendingCacheOpen.money > 0 then
+        self:FlushPendingCacheOpen()
+    end
+end
+
+function Module:OnShowLootToast(_, typeIdentifier, _, quantity, _, _, _, lootSource)
+    local pending = self.pendingCacheOpen
+    if not pending or pending.capturedFromLootWindow then
+        return
+    end
+    if lootSource == LOOT_SOURCE_ITEM_CONTAINER and typeIdentifier == "money" and type(quantity) == "number" and quantity > 0 then
+        pending.money = pending.money + quantity
+    end
+end
+
+function Module:OnLootReady()
+    local pending = self.pendingCacheOpen
+    if not pending or pending.capturedFromLootWindow then
+        return
+    end
+    local moneySlotType = Enum and Enum.LootSlotType and Enum.LootSlotType.Money
+    if not moneySlotType or not GetNumLootItems or not GetLootSlotType or not GetLootSourceInfo then
+        return
+    end
+    local totalCopper = 0
+    for slot = 1, GetNumLootItems() do
+        if GetLootSlotType(slot) == moneySlotType then
+            local sources = { GetLootSourceInfo(slot) }
+            for i = 2, #sources, 2 do
+                if type(sources[i]) == "number" and sources[i] > 0 then
+                    totalCopper = totalCopper + sources[i]
+                end
+            end
+        end
+    end
+    if totalCopper > 0 then
+        pending.money = totalCopper
+        pending.capturedFromLootWindow = true
+    end
+end
+
+function Module:OnLootClosed()
+    self:FlushPendingCacheOpen()
+end
+
+function Module:OnQuestTurnedIn(_, questID, _, moneyReward)
+    if type(questID) ~= "number" or type(moneyReward) ~= "number" or moneyReward <= 0 then
+        return
+    end
+    if not db:IsCharDBReady() or not addonNamespace.GoldCacheTasks then
+        return
+    end
+    for taskId, taskConfig in pairs(addonNamespace.GoldCacheTasks) do
+        if taskConfig.questIDs then
+            for _, qid in ipairs(taskConfig.questIDs) do
+                if qid == questID then
+                    local weeklyGoldDB = db:GetCharDBKey("weeklyGoldEarned")
+                    if type(weeklyGoldDB) ~= "table" then
+                        weeklyGoldDB = {}
+                    end
+                    local taskRecord = weeklyGoldDB[taskId]
+                    if type(taskRecord) ~= "table" then
+                        taskRecord = { entries = {}, questMoney = 0 }
+                        weeklyGoldDB[taskId] = taskRecord
+                    end
+                    taskRecord.questMoney = (taskRecord.questMoney or 0) + moneyReward
+                    db:UpdateCharDBKey("weeklyGoldEarned", weeklyGoldDB)
+                    return
+                end
+            end
+        end
+    end
 end
 
 -------------------------------------------------
@@ -128,14 +437,34 @@ local StructuredQuests = {
 
 -- Flatten the quest structure and create constants
 local flattenedQuests = {}
+local rotatingWorldQuests = {}
+local silvermoonMetaQuests = {}
 if Table and Table.FlattenQuestIDs then
     flattenedQuests = Table:FlattenQuestIDs(StructuredQuests)
+
+    local midnightEvents = StructuredQuests.Events and StructuredQuests.Events.Midnight
+    if midnightEvents then
+        local goldCaches = midnightEvents.GoldCaches
+        local worldBosses = midnightEvents.WorldBosses
+        rotatingWorldQuests = Table:FlattenQuestIDs({
+            goldCaches and goldCaches.SpecialAssignments,
+            goldCaches and goldCaches.CoiledIsleSpecialAssignments,
+            worldBosses and worldBosses.Weekly,
+        })
+        silvermoonMetaQuests = Table:FlattenQuestIDs(goldCaches and goldCaches.SilvermoonMeta)
+    end
 end
 
 Module.Constants = {
     -- Flatten the structured quest data into the required format
     TrackedQuestIDs = flattenedQuests,
-    
+
+    -- Rotating World Quest IDs scanned for per-region active rotation detection
+    RotatingWorldQuestIDs = rotatingWorldQuests,
+
+    -- Silvermoon weekly meta quest IDs scanned for passive active-week detection
+    SilvermoonMetaQuestIDs = silvermoonMetaQuests,
+
     -- Expose the structured data for easier access if needed
     StructuredQuests = StructuredQuests
 }

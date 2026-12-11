@@ -1,4 +1,1 @@
-- Added Retail profession equipment tracking (equipped tools, accessories, tool enchants, and alternate profession tools in your bags) so WoW Efficiency can highlight missing enchants, empty slots, and gear upgrades across your roster.
-- Added detailed Retail profession specialization tracking to support character-accurate crafting calculations on WoW Efficiency.
-- Added tracking for Unalloyed Abundance currency.
-- Updated Retail compatibility for World of Warcraft 12.1.7.
+Fixed profession tool enchant tracking so WoW Efficiency accurately includes enchant stat bonuses for your equipped and bagged tools.

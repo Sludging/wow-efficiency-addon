@@ -81,6 +81,28 @@ local STAT_KEYS = {
     'perception',
 }
 
+-- Flatten expansion-keyed DB2 tool enchant data into a single enchantID -> { stat, value } lookup.
+local function BuildToolEnchantLookup(toolEnchantsByExpansion)
+    local lookup = {}
+    if type(toolEnchantsByExpansion) ~= 'table' then
+        return lookup
+    end
+    for _, enchants in pairs(toolEnchantsByExpansion) do
+        if type(enchants) == 'table' then
+            for enchantID, bonus in pairs(enchants) do
+                if type(enchantID) == 'number' and type(bonus) == 'table'
+                    and type(bonus.stat) == 'string' and type(bonus.value) == 'number' and bonus.value > 0
+                then
+                    lookup[enchantID] = bonus
+                end
+            end
+        end
+    end
+    return lookup
+end
+
+local TOOL_ENCHANT_BY_ID = BuildToolEnchantLookup(addonNamespace.ToolEnchants)
+
 local function EscapeLuaPattern(text)
     return text:gsub('([%^%$%(%)%%%.%[%]%*%+%-%?])', '%%%1')
 end
@@ -244,6 +266,23 @@ local function MergeStatsFallback(primary, fallback)
         end
     end
     return merged
+end
+
+-- Resolve permanent tool enchant stats from DB2-verified enchantID first (locale-independent
+-- and accurate for Midnight enchants whose tooltips omit numeric values), falling back to
+-- tooltip-scraped stats for unknown or non-catalogue enchants (e.g. fishing lures).
+local function ResolveEnchantStats(enchantID, tooltipEnchantStats)
+    if type(enchantID) == 'number' and enchantID > 0 then
+        local known = TOOL_ENCHANT_BY_ID[enchantID]
+        if known then
+            local stats = CreateEmptyStats()
+            if stats[known.stat] ~= nil then
+                stats[known.stat] = known.value
+                return stats
+            end
+        end
+    end
+    return tooltipEnchantStats or CreateEmptyStats()
 end
 
 local function ParseStatsFromLine(cleanedText, targetStats)
@@ -424,7 +463,8 @@ function Module:BuildSlotSnapshot(slotID, slotIndex)
         or nil
     local enchantID = ParseEnchantIDFromLink(itemLink)
     local tooltipData = C_TooltipInfo_GetInventoryItem and C_TooltipInfo_GetInventoryItem('player', slotID) or nil
-    local tooltipStats, enchantStats, enchantText, tooltipExpansion = ParseTooltipLines(tooltipData)
+    local tooltipStats, tooltipEnchantStats, enchantText, tooltipExpansion = ParseTooltipLines(tooltipData)
+    local enchantStats = ResolveEnchantStats(enchantID, tooltipEnchantStats)
     local apiBaseStats = ReadBaseItemStats(itemLink)
     local itemStats = MergeStatsFallback(apiBaseStats, tooltipStats)
     local expansion = ResolveExpansionKey(expacID, tooltipExpansion)
@@ -490,15 +530,16 @@ function Module:ScanBagProfessionTools(learnedSkillLines)
                                 end
                             end
                         else
+                            local enchantID = ParseEnchantIDFromLink(itemLink)
                             local tooltipData = C_TooltipInfo_GetBagItem and C_TooltipInfo_GetBagItem(bagID, bagSlot) or nil
-                            local tooltipStats, enchantStats, enchantText, tooltipExpansion = ParseTooltipLines(tooltipData)
+                            local tooltipStats, tooltipEnchantStats, enchantText, tooltipExpansion = ParseTooltipLines(tooltipData)
+                            local enchantStats = ResolveEnchantStats(enchantID, tooltipEnchantStats)
                             local apiBaseStats = ReadBaseItemStats(itemLink)
                             local itemStats = MergeStatsFallback(apiBaseStats, tooltipStats)
                             local expansion = ResolveExpansionKey(expacID, tooltipExpansion)
                             local craftedQuality = C_TradeSkillUI_GetItemCraftedQualityByItemInfo
                                 and C_TradeSkillUI_GetItemCraftedQualityByItemInfo(itemLink)
                                 or nil
-                            local enchantID = ParseEnchantIDFromLink(itemLink)
                             local list = bagToolsBySkillLine[skillLineID]
                             if not list then
                                 list = {}

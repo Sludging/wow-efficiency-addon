@@ -14,6 +14,7 @@
     <Script file="Init.lua"/>
     <Script file="Data\Professions\Retail.lua"/>
     <Script file="Data\Professions\Forever.lua"/>
+    <Script file="Data\Professions\ToolEnchants.lua"/>
     <Script file="Edition.lua"/>
     <Script file="Types.lua"/>
     <Script file="Utils\Table.lua"/>

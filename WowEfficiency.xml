@@ -4,6 +4,7 @@
     <Include file="Libs\CallbackHandler-1.0\CallbackHandler-1.0.xml"/>
     <Include file="Libs\Ace3\AceAddon-3.0\AceAddon-3.0.xml"/>
     <Include file="Libs\Ace3\AceEvent-3.0\AceEvent-3.0.xml"/>
+    <Include file="Libs\Ace3\AceTimer-3.0\AceTimer-3.0.xml"/>
     <Include file="Libs\Ace3\AceDB-3.0\AceDB-3.0.xml"/>
     <Include file="Libs\Ace3\AceConsole-3.0\AceConsole-3.0.xml"/>
     <Include file="Libs\Ace3\AceBucket-3.0\AceBucket-3.0.xml"/>
@@ -14,6 +15,7 @@
     <Script file="Init.lua"/>
     <Script file="Data\Professions\Retail.lua"/>
     <Script file="Data\Professions\Forever.lua"/>
+    <Script file="Data\Legacy\Forever.lua"/>
     <Script file="Edition.lua"/>
     <Script file="Types.lua"/>
     <Script file="Utils\Table.lua"/>
@@ -64,6 +66,8 @@
     <Script file="Modules\Bank.lua"/>
     <!-- Currencies -->
     <Script file="Modules\Currencies.lua"/>
+    <!-- Legacy -->
+    <Script file="Modules\Legacy.lua"/>
     <!-- UI -->
     <Script file="Modules\UI.lua"/>
     <!-- Core -->

@@ -11,6 +11,7 @@ if interfaceVersion >= 16000 and interfaceVersion < 17000 then
             Profile = true,
             Quests = true,
             Professions = true,
+            Legacy = true,
         },
         quests = {
             contentKeys = { "Forever" },

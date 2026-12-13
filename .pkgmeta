@@ -22,6 +22,10 @@ externals:
     url: https://repos.wowace.com/wow/ace3/trunk/AceEvent-3.0
     tag: latest
 
+  Libs/Ace3/AceTimer-3.0:
+    url: https://repos.wowace.com/wow/ace3/trunk/AceTimer-3.0
+    tag: latest
+
   Libs/Ace3/AceDB-3.0:
     # Latest release tag predates Forever's surname-aware character keys.
     url: https://repos.wowace.com/wow/ace3/trunk/AceDB-3.0@1424

@@ -1,1 +1,1 @@
-Fixed profession tool enchant tracking so WoW Efficiency accurately includes enchant stat bonuses for your equipped and bagged tools.
+Added Midnight weekly Gold Cache tracking (completions, active weekly rotations, and gold looted from caches) so WoW Efficiency can show your earned and remaining weekly cache gold.

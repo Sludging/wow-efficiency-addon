@@ -5,3 +5,18 @@
 ---@field OnEnable fun(self: WoWEfficiency_Addon)
 ---@field ChatCommand fun(self: WoWEfficiency_Addon, input: string)
 local WoWEfficiency_Addon = {} -- Dummy table often helps tools
+
+---@class WoWEfficiency_ActiveWeeklyMeta
+---@field questID number
+---@field detectedAt number
+
+---@alias WoWEfficiency_ActiveWorldQuests table<number, number>
+
+---@class WoWEfficiency_WeeklyGoldEarnedEntry
+---@field money number
+---@field itemID number
+---@field lootedAt number
+
+---@class WoWEfficiency_WeeklyGoldEarnedTask
+---@field entries WoWEfficiency_WeeklyGoldEarnedEntry[]
+---@field questMoney number
